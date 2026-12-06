@@ -38,3 +38,22 @@ VERCEL y x-forwarded-for los proporciona la plataforma. No copies estas claves a
 [Encabezados de Vercel](https://vercel.com/docs/headers/request-headers)
 
 Las pruebas aisladas comprobaron firma y manipulación de cookies, origen, tamaño, ausencia de IP verificable, rechazo por cuota, desconexión y las cuatro cuotas de SQLite. No se abrió un túnel ni se probó el recorrido remoto real.
+
+## Fase 18 · Configuración de producción
+
+1. En el proyecto independiente zeus-ia en Vercel, consulta su dominio de producción y su Project ID en Settings. Usa el dominio canónico que abrirán los usuarios. El proxy exige que coincidan exactamente el host de la solicitud, el encabezado Origin y ZEUS_CHAT_WEB_ORIGIN. Los dominios de preview y alias distintos quedan bloqueados por diseño.
+2. Desde esta carpeta, con la CLI de Vercel autenticada, ejecuta vercel link y selecciona zeus-ia. Comprueba en .vercel/project.json que projectName sea zeus-ia y que projectId coincida con Settings.
+3. Ejecuta el comando siguiente sustituyendo prj_TU_ID. Crea o recupera la clave de Windows y la envía por entrada estándar a la CLI como secreto de Production. Usa alta inicial. Si la variable ya existe, revisa su configuración antes de cambiarla. El comando no despliega.
+
+```powershell
+pwsh -NoProfile -File .\controller\ZEUS-Chat.ps1 -SyncVercelProjectId prj_TU_ID
+```
+
+La clave local se conserva en private/gateway.dpapi cifrada con DPAPI para el usuario de Windows que la creó. Si ya existe ZEUS_CHAT_GATEWAY_KEY en el entorno en el primer arranque, se importa. El controlador rechaza una variable que discrepe del valor guardado. Usa la misma cuenta de Windows para sincronizar y operar ZEUS Chat. Conserva el directorio private fuera de Git.
+
+Configura en Production las otras tres variables de la tabla anterior. ZEUS_CHAT_SESSION_SECRET es un secreto distinto. ZEUS_CHAT_WEB_ORIGIN es el origen HTTPS exacto de producción, sin barra final. ZEUS_CHAT_GATEWAY_URL es el origen HTTPS asignado a ZEUS Chat para cuando se autorice el túnel. ZEUS_CHAT_GATEWAY_KEY queda cubierta por el comando de alta. Mantén ZEUS_CHAT_REMOTE_ENABLED=0 en Windows.
+
+Una vez autorizado el despliegue, abre el dominio canónico y envía un mensaje de prueba con el túnel apagado. En la pestaña Red del navegador, revisa POST /api/chat. Si llega la respuesta 503 de ZEUS apagado junto con X-Zeus-Network-Family: IPv4 o IPv6, el proxy aceptó el origen y la IP, sin exponer la dirección. Un 403 indica un origen o host distinto. Un 503 de red sin ese encabezado indica que Vercel no entregó una IP única válida. Repite la prueba con el túnel autorizado y comprueba el streaming y 429 al alcanzar una cuota. El parser admite una sola IPv4 o IPv6 y rechaza cadenas con múltiples IP. Usa x-forwarded-for suministrado por Vercel sin proxies adicionales.
+
+- [Encabezados de Vercel](https://vercel.com/docs/headers/request-headers)
+- [Gestión de variables mediante Vercel CLI](https://vercel.com/docs/cli/env)

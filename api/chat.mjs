@@ -10,6 +10,11 @@ export default async function handler(req, res) {
     ZEUS_CHAT_GATEWAY_URL: gateway, ZEUS_CHAT_WEB_ORIGIN: origin } = process.env;
   if (!secret || secret.length < 32 || !key || key.length < 32 || key === secret || !gateway ||
       !origin?.startsWith("https://")) return res.status(503).json({error:"ZEUS no está disponible."});
+  let production;
+  try { production = new URL(origin); } catch { return res.status(503).json({error:"Origen de producción inválido."}); }
+  if (production.origin !== origin || production.host !== req.headers.host) {
+    return res.status(403).json({error:"Abre el dominio de producción configurado."});
+  }
   if (req.headers.origin !== origin || req.headers["sec-fetch-site"] === "cross-site") {
     return res.status(403).json({error:"Origen no autorizado."});
   }
@@ -18,6 +23,7 @@ export default async function handler(req, res) {
   if (process.env.VERCEL !== "1" || typeof ip !== "string" || !isIP(ip)) {
     return res.status(503).json({error:"No se pudo verificar la red de la solicitud."});
   }
+  res.setHeader("X-Zeus-Network-Family", "IPv" + isIP(ip));
   const body = JSON.stringify(req.body ?? null);
   if (Buffer.byteLength(body) > 24000) return res.status(413).json({error:"El mensaje es demasiado largo."});
   const mac = (category, value) => createHmac("sha256", secret).update(category + ":" + value).digest("hex");

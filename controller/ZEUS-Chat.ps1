@@ -1,4 +1,4 @@
-param([switch]$Check, [switch]$TestCycles)
+param([switch]$Check, [switch]$TestCycles, [string]$SyncVercelProjectId)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $engine = $env:ZEUS_ENGINE_DIR
@@ -98,15 +98,42 @@ function Clear-Exited {
     }
 }
 
+function Get-GatewayKey {
+    New-Item -ItemType Directory -Force -Path $private | Out-Null
+    $path = Join-Path $private 'gateway.dpapi'
+    if (!(Test-Path -LiteralPath $path)) {
+        $value = $env:ZEUS_CHAT_GATEWAY_KEY
+        if (!$value) { $value = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)) }
+        if ($value.Length -lt 32 -or $value -match '[^!-~]') { throw 'La clave Gateway debe tener al menos 32 caracteres ASCII visibles.' }
+        $cipher = ConvertFrom-SecureString (ConvertTo-SecureString $value -AsPlainText -Force)
+        $file = [IO.File]::Open($path,'CreateNew','Write','None')
+        try { $file.Write([Text.Encoding]::ASCII.GetBytes($cipher)) } finally { $file.Dispose() }
+    }
+    $value = ConvertFrom-SecureString (ConvertTo-SecureString (Get-Content -LiteralPath $path -Raw)) -AsPlainText
+    if ($value.Length -lt 32 -or $value -match '[^!-~]') { throw 'Clave Gateway guardada inválida.' }
+    if ($env:ZEUS_CHAT_GATEWAY_KEY -and $env:ZEUS_CHAT_GATEWAY_KEY -cne $value) {
+        throw 'La variable Gateway no coincide con la clave protegida de ZEUS Chat.'
+    }
+    return $value
+}
+if ($SyncVercelProjectId) {
+    $project = Get-Content -LiteralPath (Join-Path $root '.vercel/project.json') -Raw | ConvertFrom-Json
+    if ($SyncVercelProjectId -cnotmatch '^prj_[A-Za-z0-9]+$' -or
+        $project.projectId -cne $SyncVercelProjectId -or $project.projectName -cne 'zeus-ia') {
+        throw 'Vincula esta carpeta al proyecto independiente zeus-ia y confirma su ID de Vercel.'
+    }
+    $cli = Get-Command vercel -CommandType Application -ErrorAction Stop
+    Get-GatewayKey | & $cli.Source env add ZEUS_CHAT_GATEWAY_KEY --environment production --type secret --yes --cwd $root
+    if ($LASTEXITCODE -ne 0) { throw 'Vercel no guardó la clave. Revisa el vínculo y si la variable ya existe.' }
+    return
+}
 function Initialize-LocalKeys {
     $keyFile = Join-Path $private 'engine.keys'
     if (!$env:ZEUS_CHAT_ENGINE_KEY) {
         if (Test-Path -LiteralPath $keyFile) { throw 'Define ZEUS_CHAT_ENGINE_KEY para el archivo engine.keys existente.' }
         $env:ZEUS_CHAT_ENGINE_KEY = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
     }
-    if (!$env:ZEUS_CHAT_GATEWAY_KEY) {
-        $env:ZEUS_CHAT_GATEWAY_KEY = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-    }
+    $env:ZEUS_CHAT_GATEWAY_KEY = Get-GatewayKey
     if ($env:ZEUS_CHAT_ENGINE_KEY.Length -lt 32 -or $env:ZEUS_CHAT_GATEWAY_KEY.Length -lt 32 -or
         $env:ZEUS_CHAT_ENGINE_KEY -ceq $env:ZEUS_CHAT_GATEWAY_KEY) { throw 'Las dos claves deben ser independientes y tener al menos 32 caracteres.' }
     $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($env:ZEUS_CHAT_ENGINE_KEY))).ToLowerInvariant()
