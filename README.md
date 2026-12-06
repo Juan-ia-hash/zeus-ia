@@ -79,3 +79,7 @@ En Windows, ABRIR_ZEUS_CHAT.bat abre el controlador con doble clic. El dominio q
 INICIAR ZEUS ofrece una confirmación de prueba remota si hay dominio configurado. La opción «No» inicia solo en local y es la opción predeterminada. Sí pide la autorización de un operador adulto para esa sesión y abre el túnel con la clave de prueba. Esa confirmación no verifica la edad ni la identidad del operador. El dominio permanece en private/remote.json y las claves se protegen con DPAPI. Un valor enabled guardado ya no autoriza futuros arranques.
 
 La sonda de inicio consulta Vercel con la credencial de prueba y confirma que el Gateway puede obtener el estado autenticado del motor. No genera texto ni consume la cuota de generaciones. El indicador corresponde a la comprobación de arranque. No verifica una respuesta real nueva ni se actualiza de forma continua. Los visitantes sin credencial de prueba siguen bloqueados durante el arranque remoto, hasta la revisión de seguridad y autorización de un operador adulto.
+
+### Visitantes durante una sesión
+
+Abre ABRIR_ZEUS_CHAT.bat, pulsa INICIAR ZEUS y confirma el acceso remoto y los visitantes sin registro. La opción de visitantes solo dura ese arranque. Las claves internas y cuotas siguen activas. La sonda de estado conserva la clave de prueba. Pulsa DETENER ZEUS o cierra el controlador para apagar el túnel. La prueba temporal desde Vercel obtuvo HTTP 200, la respuesta 7 mediante SSE y el marcador [DONE] sin clave de visitante.

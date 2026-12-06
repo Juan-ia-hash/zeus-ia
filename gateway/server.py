@@ -17,6 +17,7 @@ BUSY = Lock()
 
 TOKEN = os.environ.get("ZEUS_CHAT_GATEWAY_KEY", "")
 TRIAL = os.environ.get("ZEUS_CHAT_TRIAL_KEY", "")
+VISITORS = os.environ.get("ZEUS_CHAT_VISITORS_SESSION") == "1"
 ENGINE = os.environ.get("ZEUS_CHAT_ENGINE_KEY", "")
 
 
@@ -48,6 +49,7 @@ def admit(browser, network):
 
 
 class Gateway(BaseHTTPRequestHandler):
+    timeout = 10  # Applies before parsing the request line and headers.
     def log_message(self, *_):
         pass
 
@@ -68,7 +70,7 @@ class Gateway(BaseHTTPRequestHandler):
         if not compare_digest(presented, ("Bearer " + TOKEN).encode()):
             self.error(401, "Acceso denegado.")
             return
-        if TRIAL and not compare_digest(self.headers.get("X-Zeus-Trial", "").encode(), TRIAL.encode()):
+        if TRIAL and (not VISITORS or self.path == "/zeus-chat/status") and not compare_digest(self.headers.get("X-Zeus-Trial", "").encode(), TRIAL.encode()):
             self.error(403, "Acceso de prueba restringido.")
             return
         if self.path == "/zeus-chat/status":
