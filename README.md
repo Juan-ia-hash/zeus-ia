@@ -42,7 +42,7 @@ Las pruebas aisladas comprobaron firma y manipulación de cookies, origen, tama�
 ## Fase 18 · Configuración de producción
 
 1. En el proyecto independiente zeus-ia en Vercel, consulta su dominio de producción y su Project ID en Settings. Usa el dominio canónico que abrirán los usuarios. El proxy exige que coincidan exactamente el host de la solicitud, el encabezado Origin y ZEUS_CHAT_WEB_ORIGIN. Los dominios de preview y alias distintos quedan bloqueados por diseño.
-2. Desde esta carpeta, con la CLI de Vercel autenticada, ejecuta vercel link y selecciona zeus-ia. Comprueba en .vercel/project.json que projectName sea zeus-ia y que projectId coincida con Settings.
+2. Desde esta carpeta, con la CLI de Vercel autenticada, ejecuta vercel link y selecciona zeus-ia. En Windows se usa vercel.cmd. Se admite .vercel/repo.json (entrada raíz directory con valor punto) o .vercel/project.json. Si existen ambos, ambos deben coincidir con el nombre zeus-ia y el Project ID de Settings. Añade -CheckVercelLink al comando para verificar el vínculo sin enviar la clave.
 3. Ejecuta el comando siguiente sustituyendo prj_TU_ID. Crea o recupera la clave de Windows y la envía por entrada estándar a la CLI como secreto de Production. Usa alta inicial. Si la variable ya existe, revisa su configuración antes de cambiarla. El comando no despliega.
 
 ```powershell

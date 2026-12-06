@@ -1,4 +1,4 @@
-param([switch]$Check, [switch]$TestCycles, [string]$SyncVercelProjectId)
+param([switch]$Check, [switch]$TestCycles, [string]$SyncVercelProjectId, [switch]$CheckVercelLink)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $engine = $env:ZEUS_ENGINE_DIR
@@ -116,14 +116,39 @@ function Get-GatewayKey {
     }
     return $value
 }
+if ($CheckVercelLink -and !$SyncVercelProjectId) {
+    throw 'Indica el Project ID con -SyncVercelProjectId.'
+}
 if ($SyncVercelProjectId) {
-    $project = Get-Content -LiteralPath (Join-Path $root '.vercel/project.json') -Raw | ConvertFrom-Json
-    if ($SyncVercelProjectId -cnotmatch '^prj_[A-Za-z0-9]+$' -or
-        $project.projectId -cne $SyncVercelProjectId -or $project.projectName -cne 'zeus-ia') {
-        throw 'Vincula esta carpeta al proyecto independiente zeus-ia y confirma su ID de Vercel.'
+    if ($SyncVercelProjectId -cnotmatch '^prj_[A-Za-z0-9]+$') { throw 'Project ID inválido.' }
+    $repoPath = Join-Path $root '.vercel/repo.json'
+    $legacyPath = Join-Path $root '.vercel/project.json'
+    $linked = $false
+    if (Test-Path -LiteralPath $repoPath) {
+        $repo = Get-Content -LiteralPath $repoPath -Raw | ConvertFrom-Json
+        $projects = @($repo.projects | Where-Object { $_.directory -ceq '.' })
+        if ($projects.Count -ne 1 -or $projects[0].id -cne $SyncVercelProjectId -or
+            $projects[0].name -cne 'zeus-ia') {
+            throw 'repo.json debe vincular un único proyecto zeus-ia en la raíz con el ID indicado.'
+        }
+        $linked = $true
     }
-    $cli = Get-Command vercel -CommandType Application -ErrorAction Stop
-    Get-GatewayKey | & $cli.Source env add ZEUS_CHAT_GATEWAY_KEY --environment production --type secret --yes --cwd $root
+    if (Test-Path -LiteralPath $legacyPath) {
+        $project = Get-Content -LiteralPath $legacyPath -Raw | ConvertFrom-Json
+        if ($project.projectId -cne $SyncVercelProjectId -or $project.projectName -cne 'zeus-ia') {
+            throw 'project.json no coincide con el proyecto zeus-ia y el ID indicado.'
+        }
+        $linked = $true
+    }
+    if (!$linked) { throw 'Vincula primero esta carpeta al proyecto independiente zeus-ia.' }
+    $cli = Get-Command vercel.cmd -CommandType Application -ErrorAction Stop
+    if ($CheckVercelLink) {
+        & $cli.Source --version
+        if ($LASTEXITCODE -ne 0) { throw 'No se pudo ejecutar vercel.cmd.' }
+        Write-Output 'Vínculo verificado. No se envió ninguna clave.'
+        return
+    }
+    Get-GatewayKey | & $cli.Source env add ZEUS_CHAT_GATEWAY_KEY --environment production --type secret --yes --project $SyncVercelProjectId --cwd $root
     if ($LASTEXITCODE -ne 0) { throw 'Vercel no guardó la clave. Revisa el vínculo y si la variable ya existe.' }
     return
 }

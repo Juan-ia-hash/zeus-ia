@@ -23,3 +23,9 @@
 !backend/voice.js
 !backend/voice.css
 !README.md
+.vercel
+.env*
+/private/
+/.vercel/
+/.env*
+!/.env.example
