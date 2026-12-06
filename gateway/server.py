@@ -1,18 +1,49 @@
 """Puerta de enlace de ZEUS Chat. Solo permite chat general autenticado."""
+from contextlib import closing
 from hmac import compare_digest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import sys
+import re
+import sqlite3
+from pathlib import Path
 from threading import Lock, Thread
-from time import monotonic
+from time import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 BUSY = Lock()
-WINDOW = []
+
 TOKEN = os.environ.get("ZEUS_CHAT_GATEWAY_KEY", "")
 ENGINE = os.environ.get("ZEUS_CHAT_ENGINE_KEY", "")
+
+
+DB = Path(__file__).resolve().parents[1] / "private/quota.sqlite"
+DAILY = int(os.environ.get("ZEUS_CHAT_DAILY_LIMIT", "120"))
+
+
+def admit(browser, network):
+    now = int(time())
+    day = now // 86400 * 86400
+    DB.parent.mkdir(exist_ok=True)
+    with closing(sqlite3.connect(DB, isolation_level=None)) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS attempts (ts INTEGER, browser TEXT, network TEXT)")
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("DELETE FROM attempts WHERE ts < ?", (day,))
+        limits = [
+            ("ts >= ?", (day,), DAILY),
+            ("ts >= ?", (max(now - 60, day),), 12),
+            ("ts >= ? AND browser = ?", (max(now - 60, day), browser), 3),
+            ("ts >= ? AND network = ?", (max(now - 60, day), network), 6),
+        ]
+        for condition, params, cap in limits:
+            if db.execute("SELECT count(*) FROM attempts WHERE " + condition, params).fetchone()[0] >= cap:
+                db.rollback()
+                return False
+        db.execute("INSERT INTO attempts VALUES (?, ?, ?)", (now, browser, network))
+        db.commit()
+        return True
 
 
 class Gateway(BaseHTTPRequestHandler):
@@ -51,17 +82,29 @@ class Gateway(BaseHTTPRequestHandler):
             return
         sent = False
         try:
-            now = monotonic()
-            WINDOW[:] = [item for item in WINDOW if now - item < 60]
-            if len(WINDOW) >= 12:
-                self.error(429, "Limite temporal alcanzado.")
-                return
             self.connection.settimeout(10)
             payload = json.loads(self.rfile.read(size))
             if not isinstance(payload, dict) or set(payload) - {"messages", "stream", "max_tokens"}:
                 self.error(400, "Campos no permitidos.")
                 return
-            WINDOW.append(now)
+            messages = payload.get("messages")
+            maximum = payload.get("max_tokens", 256)
+            if (not isinstance(messages, list) or not 1 <= len(messages) <= 24
+                or any(not isinstance(row, dict) or set(row) != {"role", "content"}
+                       or row["role"] not in ("user", "assistant") or not isinstance(row["content"], str)
+                       or not 0 < len(row["content"].strip()) <= 3000 for row in messages)
+                or messages[-1]["role"] != "user" or sum(len(row["content"]) for row in messages) > 12000
+                or type(maximum) is not int or not 16 <= maximum <= 384 or type(payload.get("stream", False)) is not bool):
+                self.error(400, "Mensajes o limites invalidos.")
+                return
+            browser = self.headers.get("X-Zeus-Browser", "")
+            network = self.headers.get("X-Zeus-Network", "")
+            if not re.fullmatch(r"[a-f0-9]{32}", browser) or not re.fullmatch(r"[a-f0-9]{64}", network):
+                self.error(400, "Sesion o red no verificada.")
+                return
+            if not admit(browser, network):
+                self.error(429, "Limite de uso alcanzado.")
+                return
             upstream = Request("http://127.0.0.1:8801/v1/chat/completions", json.dumps(payload).encode(),
                                {"Authorization": "Bearer " + ENGINE, "Content-Type": "application/json"})
             try:
@@ -79,7 +122,7 @@ class Gateway(BaseHTTPRequestHandler):
                     self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
             pass
-        except (ValueError, OSError):
+        except (ValueError, OSError, sqlite3.Error):
             if not sent:
                 self.error(502, "Solicitud invalida o motor local no disponible.")
         finally:
@@ -87,7 +130,7 @@ class Gateway(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    if len(TOKEN) < 32 or len(ENGINE) < 32 or TOKEN == ENGINE:
+    if DAILY < 1 or len(TOKEN) < 32 or len(ENGINE) < 32 or TOKEN == ENGINE:
         raise SystemExit("Configura dos claves independientes de al menos 32 caracteres.")
     with ThreadingHTTPServer(("127.0.0.1", 8802), Gateway) as server:
         print("Gateway ZEUS Chat: http://127.0.0.1:8802", flush=True)

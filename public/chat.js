@@ -31,10 +31,10 @@ $("form").onsubmit = async event => {
   try {
     const response = await fetch("/api/chat", {
       method: "POST", signal: active.signal,
-      headers: {"Content-Type":"application/json", Authorization: "Bearer " + $("key").value},
+      headers: {"Content-Type":"application/json"},
       body: JSON.stringify({ messages: request, stream: true })
     });
-    if (!response.ok) throw new Error("ZEUS respondió con estado " + response.status);
+    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || "ZEUS no está disponible en este momento.");
     let pending = "";
     let ended = false;
     let finished = false;

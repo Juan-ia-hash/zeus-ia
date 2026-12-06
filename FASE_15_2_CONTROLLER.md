@@ -8,13 +8,13 @@ En Windows, abre PowerShell 7 desde la carpeta ZEUS-Chat del Escritorio y ejecut
 pwsh -NoProfile -File .\controller\ZEUS-Chat.ps1
 ```
 
-El controlador WinForms muestra los puertos **8801** (ZEUS), **8802** (Gateway Chat) y **4040** (inspección de ngrok), el estado de escucha, RAM y VRAM del equipo y la URL asignada. Sus botones abren el chat local, abren la URL HTTPS de Vercel indicada en ZEUS_CHAT_WEB_URL, muestran los registros en private y crean el acceso directo a petición. El motor utiliza los pesos GGUF existentes y el bloqueo original de GPU. Se bloquean los arranques al detectar puertos del original 8789 o 8790 en escucha. Ngrok también se bloquea si existe otro agente.
+El controlador WinForms muestra los puertos **8801** (ZEUS), **8802** (Gateway Chat) y **4040** (inspección de ngrok), el estado de escucha, RAM y VRAM del equipo y la URL asignada. Sus botones abren el chat local, abren la URL HTTPS de Vercel indicada en ZEUS_CHAT_WEB_URL, muestran los registros en private y . El motor utiliza los pesos GGUF existentes y el bloqueo original de GPU. Se bloquean los arranques al detectar puertos del original 8789 o 8790 en escucha. Ngrok también se bloquea si existe otro agente.
 
 El controlador administra exclusivamente los procesos que lanzó en esa ventana. Conserva el handle de Windows y el momento de inicio, sin readoptar PIDs ni usar coincidencias por nombre para detenerlos. ZEUS y Gateway reciben una orden de parada por su entrada privada. Ngrok se detiene por su handle. Cerrar la ventana exige detener primero los procesos propios. Una instancia arrancada desde INICIAR_LOCAL.bat u otra consola aparece como externa. Ciérrala desde la consola que la inició si quieres transferir el control.
 
 ## Configuración privada
 
-Genera tres secretos aleatorios distintos: ZEUS_CHAT_ENGINE_KEY, ZEUS_CHAT_GATEWAY_KEY y ZEUS_CHAT_ACCESS_KEY. El primero se usa en Windows y se valida mediante su hash SHA-256 hexadecimal en private/engine.keys, una línea por clave. El segundo debe coincidir entre el entorno privado de Windows y Vercel. El tercero reside en Vercel y se introduce en el navegador para autorizar la prueba privada. Ningún secreto va en el repositorio. Abre el controlador desde una consola que ya tenga las variables ZEUS_CHAT_ENGINE_KEY y ZEUS_CHAT_GATEWAY_KEY configuradas. Usar la vista local no requiere habilitar las credenciales remotas.
+Genera tres secretos aleatorios distintos: ZEUS_CHAT_ENGINE_KEY, ZEUS_CHAT_GATEWAY_KEY y ZEUS_CHAT_SESSION_SECRET. El primero se usa en Windows y se valida mediante su hash SHA-256 hexadecimal en private/engine.keys, una línea por clave. El segundo debe coincidir entre el entorno privado de Windows y Vercel. El tercero firma cookies y reside únicamente en el servidor de Vercel. Ningún secreto va en el repositorio. Abre el controlador desde una consola que ya tenga las variables ZEUS_CHAT_ENGINE_KEY y ZEUS_CHAT_GATEWAY_KEY configuradas. Usar la vista local no requiere habilitar las credenciales remotas.
 
 Para operar en modo remoto, primero detén NextYou y su túnel desde su propio controlador. Luego usa los botones de ZEUS Chat. El comando previsto para el agente es:
 
@@ -29,8 +29,8 @@ Solo se debe redirigir al Gateway, que rechaza las rutas de NextYou y Knowledge.
 1. Crea un repositorio **privado** nuevo en GitHub para ZEUS Chat. No uses el repositorio de NextYou.
 2. Desde ZEUS-Chat, donde Git ya está inicializado, ejecuta los comandos siguientes después de revisar el listado preparado para Git.
 3. Importa ese repositorio como proyecto nuevo en Vercel. Usa el preset Other, raíz del repositorio, comando npm run build y directorio de salida public. La función Node api/chat.mjs usa la configuración de vercel.json.
-4. Carga ZEUS_CHAT_ACCESS_KEY, ZEUS_CHAT_GATEWAY_KEY y ZEUS_CHAT_GATEWAY_URL en el entorno del backend. La última es https://TU-DOMINIO.ngrok-free.dev. Mantén el acceso privado durante la prueba.
-5. Publica solo tras autorizar esa operación y validar la sesión de ngrok. Configura localmente ZEUS_CHAT_WEB_URL con la URL HTTPS del proyecto nuevo para habilitar su botón.
+4. Carga ZEUS_CHAT_SESSION_SECRET, ZEUS_CHAT_WEB_ORIGIN, ZEUS_CHAT_GATEWAY_KEY y ZEUS_CHAT_GATEWAY_URL en el entorno del backend. Consulta el README para los valores exactos.
+5. Publica solo tras autorizar esa operación y validar la sesión de ngrok.
 
 ```powershell
 git add --all

@@ -164,6 +164,10 @@ function Start-All {
     Initialize-LocalKeys
     try {
         foreach ($service in 'ZEUS','Gateway') { Start-ServiceOwned $service; Wait-Ready $service }
+        if ($env:ZEUS_CHAT_REMOTE_ENABLED -ceq '1') {
+            Start-ServiceOwned 'ngrok'
+            Wait-Ready 'ngrok'
+        }
     } catch {
         $reason = $_.Exception.Message
         Stop-All
@@ -183,7 +187,7 @@ if ($TestCycles) {
         try {
             Start-All
             $body = @{ messages = @(@{role='user'; content='Responde solo con el resultado de 3 + 4.'}); max_tokens=32 } | ConvertTo-Json -Depth 5
-            $answer = Invoke-RestMethod 'http://127.0.0.1:8802/zeus-chat/chat' -Method Post -ContentType 'application/json' -Headers @{Authorization="Bearer $env:ZEUS_CHAT_GATEWAY_KEY"} -Body $body -TimeoutSec 90
+            $answer = Invoke-RestMethod 'http://127.0.0.1:8802/zeus-chat/chat' -Method Post -ContentType 'application/json' -Headers @{Authorization="Bearer $env:ZEUS_CHAT_GATEWAY_KEY"; "X-Zeus-Browser"=[guid]::NewGuid().ToString("N"); "X-Zeus-Network"=("0"*64)} -Body $body -TimeoutSec 90
             if ($answer.choices[0].message.content.Trim() -ne '7') { throw 'Respuesta inesperada.' }
             "Ciclo ${cycle}: respuesta 7; VRAM durante uso $($answer.zeus.metrics.gpu_total_used_mib) MiB"
         } finally { Stop-All }
@@ -251,7 +255,7 @@ $timer.add_Tick({
         }
         $ram = [math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1024)
         $gpu = (& nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits 2>$null) -join ', '
-        $state.Text = ($lines -join "`n") + "`nngrok · Acceso remoto desactivado`nLibre: RAM $ram MiB · VRAM $gpu MiB"
+        $state.Text = ($lines -join "`n") + "`nngrok · $(if ($env:ZEUS_CHAT_REMOTE_ENABLED -ceq '1') { if (Get-Owned ngrok) { 'Agente iniciado' } else { 'Detenido' } } else { 'Acceso remoto desactivado' })`nLibre: RAM $ram MiB · VRAM $gpu MiB"
     } catch { $state.Text = 'Estado no disponible: ' + $_.Exception.Message }
 })
 $timer.Start()
