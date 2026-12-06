@@ -1,0 +1,258 @@
+param([switch]$Check, [switch]$TestCycles)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+$engine = $env:ZEUS_ENGINE_DIR
+if (!$engine) { $engine = Join-Path (Split-Path $root -Parent) 'AsistenteIA - copia\ZEUS-LLM' }
+if (!(Test-Path -LiteralPath $engine)) { $engine = Join-Path (Split-Path $root -Parent) 'ZEUS-LLM' }
+$python = Join-Path $engine '.venv-qlora\Scripts\python.exe'
+$controllerPath = $PSCommandPath
+$private = Join-Path $root 'private'
+$domain = $env:ZEUS_CHAT_NGROK_DOMAIN
+$ports = @{ ZEUS=8801; Gateway=8802; ngrok=4040 }
+$owned = @{}
+function Listening([int]$port) {
+    $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+    return [bool]($listeners | Where-Object Port -eq $port)
+}
+function Assert-Alternation {
+    foreach ($port in 8789,8790) {
+        if (Listening $port) { throw "Puerto $port ocupado por el servicio original. Cierralo desde su propio controlador." }
+    }
+}
+function Get-Owned([string]$name) {
+    $record = $owned[$name]
+    if (!$record -or $record.Process.HasExited) { return $null }
+    if ($record.Process.StartTime.Ticks -ne $record.Start -or $record.Process.Handle -ne $record.Handle) {
+        throw "Identidad del proceso no verificable: $name"
+    }
+    return $record.Process
+}
+function Start-ServiceOwned([string]$name) {
+    Assert-Alternation
+    if (Get-Owned $name) { return }
+    if (Listening $ports[$name]) { throw "Puerto ocupado por otra instancia: $($ports[$name])." }
+    $exe = $python
+    $arguments = @()
+    switch ($name) {
+        ZEUS {
+            $arguments = @('-u',(Join-Path $root 'backend\local.py'),'--engine',$engine)
+            $keys = Join-Path $private 'engine.keys'
+            if (Test-Path -LiteralPath $keys) { $arguments += @('--keys',$keys) }
+        }
+        Gateway {
+            if (!(Get-Owned 'ZEUS') -or !(Listening 8801)) { throw 'Inicia ZEUS desde este controlador primero.' }
+            $arguments = @('-u',(Join-Path $root 'gateway\server.py'))
+        }
+        ngrok {
+            if (!$domain) { throw 'Configura ZEUS_CHAT_NGROK_DOMAIN.' }
+            if (!(Get-Owned 'Gateway') -or !(Listening 8802)) { throw 'Inicia el Gateway desde este controlador primero.' }
+            if (Get-Process ngrok -ErrorAction SilentlyContinue) { throw 'Hay un agente ngrok activo. Alterna desde su controlador original.' }
+            $exe = (Get-Command ngrok -CommandType Application).Source
+            $arguments = @('http','http://127.0.0.1:8802',"--url=https://$domain",'--inspect=false')
+        }
+    }
+    $info = [Diagnostics.ProcessStartInfo]::new($exe)
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.WorkingDirectory = $root
+    foreach ($arg in $arguments) { $info.ArgumentList.Add($arg) }
+    # El proceso conserva un handle propio para evitar confundir un PID reutilizado.
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $log = Join-Path $private ("$name-" + [guid]::NewGuid().ToString('N') + '.log')
+    $sink = [IO.File]::Open($log,'CreateNew','Write','Read')
+    try {
+        $p = [Diagnostics.Process]::Start($info)
+        $handle = $p.Handle
+        $start = $p.StartTime.Ticks
+        # Drenar ambas tuberias sin bloquear WinForms. Los errores se guardan aparte.
+        $err = [IO.File]::Open($log + '.err','CreateNew','Write','Read')
+        $outTask = $p.StandardOutput.BaseStream.CopyToAsync($sink)
+        $errTask = $p.StandardError.BaseStream.CopyToAsync($err)
+        $owned[$name] = @{Process=$p;Handle=$handle;Start=$start;Sink=$sink;Err=$err;OutTask=$outTask;ErrTask=$errTask}
+    } catch {
+        $sink.Dispose()
+        throw
+    }
+}
+function Stop-ServiceOwned([string]$name) {
+    $p = Get-Owned $name
+    if (!$p) { return }
+    if ($name -ne 'ngrok') {
+        $p.StandardInput.WriteLine('STOP')
+        $p.StandardInput.Flush()
+        if (!$p.WaitForExit(25000)) { throw "$name sigue activo. Revisa sus registros." }
+    } else {
+        $p.Kill()
+        [void]$p.WaitForExit(3000)
+    }
+}
+function Clear-Exited {
+    foreach ($name in @($owned.Keys)) {
+        $r = $owned[$name]
+        if ($r.Process.HasExited -and $r.OutTask.IsCompleted -and $r.ErrTask.IsCompleted) {
+            $r.Sink.Dispose(); $r.Err.Dispose(); $r.Process.Dispose()
+            $owned.Remove($name)
+        }
+    }
+}
+
+function Initialize-LocalKeys {
+    $keyFile = Join-Path $private 'engine.keys'
+    if (!$env:ZEUS_CHAT_ENGINE_KEY) {
+        if (Test-Path -LiteralPath $keyFile) { throw 'Define ZEUS_CHAT_ENGINE_KEY para el archivo engine.keys existente.' }
+        $env:ZEUS_CHAT_ENGINE_KEY = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+    }
+    if (!$env:ZEUS_CHAT_GATEWAY_KEY) {
+        $env:ZEUS_CHAT_GATEWAY_KEY = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+    }
+    if ($env:ZEUS_CHAT_ENGINE_KEY.Length -lt 32 -or $env:ZEUS_CHAT_GATEWAY_KEY.Length -lt 32 -or
+        $env:ZEUS_CHAT_ENGINE_KEY -ceq $env:ZEUS_CHAT_GATEWAY_KEY) { throw 'Las dos claves deben ser independientes y tener al menos 32 caracteres.' }
+    $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($env:ZEUS_CHAT_ENGINE_KEY))).ToLowerInvariant()
+    if (Test-Path -LiteralPath $keyFile) {
+        if ($digest -notin (Get-Content -LiteralPath $keyFile)) { throw 'La clave del motor no coincide con engine.keys.' }
+    } else {
+        $script:localKeyFile = $keyFile
+        $file = [IO.File]::Open($keyFile,'CreateNew','Write','None')
+        try { $file.Write([Text.Encoding]::ASCII.GetBytes($digest)) } finally { $file.Dispose() }
+    }
+}
+function Wait-Ready([string]$name) {
+    $deadline = [datetime]::UtcNow.AddSeconds(20)
+    do {
+        if (!(Get-Owned $name)) { throw "$name termino durante el arranque. Revisa los registros en private." }
+        if (Listening $ports[$name]) {
+            if ($name -ne 'ZEUS') { return }
+            try {
+                $result = Invoke-RestMethod 'http://127.0.0.1:8801/v1/status' -TimeoutSec 2 -Headers @{Authorization="Bearer $env:ZEUS_CHAT_ENGINE_KEY"}
+                if ($result.ready) { return }
+            } catch {}
+        }
+        [Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 180
+    } while ([datetime]::UtcNow -lt $deadline)
+    throw "$name no estuvo disponible a tiempo."
+}
+function Stop-All {
+    $failures = foreach ($service in 'ngrok','Gateway','ZEUS') {
+        try { Stop-ServiceOwned $service } catch { $_.Exception.Message }
+    }
+    Clear-Exited
+    if ($failures) { throw ($failures -join ' ') }
+    if ($script:localKeyFile) {
+        Remove-Item -LiteralPath $script:localKeyFile -ErrorAction Stop
+        $script:localKeyFile = $null
+    }
+}
+function Start-All {
+    Assert-Alternation
+    foreach ($service in 'ZEUS','Gateway') {
+        if (Listening $ports[$service]) {
+            $listener = Get-NetTCPConnection -State Listen -LocalPort $ports[$service] -ErrorAction SilentlyContinue | Select-Object -First 1
+            $process = if ($listener) { Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue }
+            $detail = if ($process) { "PID $($process.Id), $($process.ProcessName)" } else { 'propietario no verificable' }
+            throw "Puerto $($ports[$service]) ocupado ($detail). Cierra la instancia desde su consola original."
+        }
+    }
+    $mem = Get-CimInstance Win32_OperatingSystem
+    if ($mem.FreePhysicalMemory -lt 850 * 1024) { throw 'ZEUS necesita al menos 850 MiB de RAM disponible.' }
+    $free = & nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits
+    if ($LASTEXITCODE -ne 0 -or @($free).Count -ne 1) { throw 'No se pudo verificar la VRAM de la GPU.' }
+    $model = Get-ChildItem (Join-Path $engine 'models\phase9') -Recurse -File -Filter 'Qwen3-4B-Instruct-2507-Q4_K_M.gguf' | Select-Object -First 1
+    if (!$model -or [int]$free -lt ($model.Length / 1MB + 650 + 2048 / 8)) { throw 'Modelo no disponible o VRAM insuficiente.' }
+    Initialize-LocalKeys
+    try {
+        foreach ($service in 'ZEUS','Gateway') { Start-ServiceOwned $service; Wait-Ready $service }
+    } catch {
+        $reason = $_.Exception.Message
+        Stop-All
+        throw $reason
+    }
+}
+if ($Check) {
+    if (!(Test-Path -LiteralPath $python)) { throw "Python no encontrado: $python" }
+    Add-Type -AssemblyName System.Windows.Forms
+    foreach ($service in 'ZEUS','Gateway','ngrok') { "$service puerto $($ports[$service]): $(Listening $ports[$service])" }
+    return
+}
+Add-Type -AssemblyName System.Windows.Forms
+New-Item -ItemType Directory -Force -Path $private | Out-Null
+if ($TestCycles) {
+    for ($cycle = 1; $cycle -le 3; $cycle++) {
+        try {
+            Start-All
+            $body = @{ messages = @(@{role='user'; content='Responde solo con el resultado de 3 + 4.'}); max_tokens=32 } | ConvertTo-Json -Depth 5
+            $answer = Invoke-RestMethod 'http://127.0.0.1:8802/zeus-chat/chat' -Method Post -ContentType 'application/json' -Headers @{Authorization="Bearer $env:ZEUS_CHAT_GATEWAY_KEY"} -Body $body -TimeoutSec 90
+            if ($answer.choices[0].message.content.Trim() -ne '7') { throw 'Respuesta inesperada.' }
+            "Ciclo ${cycle}: respuesta 7; VRAM durante uso $($answer.zeus.metrics.gpu_total_used_mib) MiB"
+        } finally { Stop-All }
+        if ((Listening 8801) -or (Listening 8802)) { throw 'Quedo un puerto en escucha.' }
+        if (Get-Process llama-server -ErrorAction SilentlyContinue) { throw 'Sigue activo un proceso llama-server.' }
+        "Puertos libres; VRAM libre: $(& nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits) MiB"
+    }
+    return
+}
+$form = [Windows.Forms.Form]::new()
+$form.Text = 'ZEUS Chat Control Center'
+$form.ClientSize = [Drawing.Size]::new(540,320)
+$form.StartPosition = 'CenterScreen'
+$form.BackColor = [Drawing.Color]::FromArgb(22,23,33)
+$form.ForeColor = [Drawing.Color]::WhiteSmoke
+$form.Font = [Drawing.Font]::new('Segoe UI',11)
+$title = [Windows.Forms.Label]::new()
+$title.SetBounds(24,20,492,44)
+$title.Font = [Drawing.Font]::new('Segoe UI',23)
+$title.Text = 'ZEUS Chat'
+$state = [Windows.Forms.Label]::new()
+$state.SetBounds(26,79,485,88)
+$status = [Windows.Forms.Label]::new()
+$status.SetBounds(26,241,485,65)
+$start = [Windows.Forms.Button]::new()
+$stop = [Windows.Forms.Button]::new()
+$start.SetBounds(26,180,235,47)
+$stop.SetBounds(275,180,235,47)
+$start.Text = 'INICIAR ZEUS'
+$stop.Text = 'DETENER ZEUS'
+foreach ($button in $start,$stop) { $button.FlatStyle = 'Flat' }
+$start.BackColor = [Drawing.Color]::FromArgb(76,57,162)
+$stop.BackColor = [Drawing.Color]::FromArgb(42,44,61)
+$form.Controls.AddRange(@($title,$state,$status,$start,$stop))
+$script:busy = $false
+function Invoke-Action([scriptblock]$action) {
+    if ($script:busy) { return }
+    $script:busy = $true
+    $start.Enabled = $stop.Enabled = $false
+    try { & $action } catch { $status.Text = $_.Exception.Message }
+    finally { $script:busy = $false; $start.Enabled = $stop.Enabled = $true }
+}
+$start.add_Click({ Invoke-Action {
+    $status.Text = 'Iniciando…'
+    Start-All
+    Start-Process 'http://127.0.0.1:8801/'
+    $status.Text = 'ZEUS listo. Acceso local.'
+} })
+$stop.add_Click({ Invoke-Action { Stop-All; $status.Text = 'Servicios propios detenidos.' } })
+$form.add_FormClosing({
+    param($sender,$event)
+    if ($script:busy) { $event.Cancel = $true; return }
+    try { Stop-All } catch { $event.Cancel = $true; $status.Text = $_.Exception.Message }
+})
+$timer = [Windows.Forms.Timer]::new()
+$timer.Interval = 3000
+$timer.add_Tick({
+    if ($script:busy) { return }
+    try {
+        Clear-Exited
+        $lines = foreach ($service in 'ZEUS','Gateway') {
+            $ready = Listening $ports[$service]
+            $label = if (Get-Owned $service) { if ($ready) {'Disponible'} else {'Iniciando'} } elseif ($ready) {'Externo'} else {'Detenido'}
+            "$service · $($ports[$service]) · $label"
+        }
+        $ram = [math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1024)
+        $gpu = (& nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits 2>$null) -join ', '
+        $state.Text = ($lines -join "`n") + "`nngrok · Acceso remoto desactivado`nLibre: RAM $ram MiB · VRAM $gpu MiB"
+    } catch { $state.Text = 'Estado no disponible: ' + $_.Exception.Message }
+})
+$timer.Start()
+try { [void]$form.ShowDialog() } finally { $timer.Dispose(); $form.Dispose() }

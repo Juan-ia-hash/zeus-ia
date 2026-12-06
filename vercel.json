@@ -1,0 +1,1 @@
+{"functions":{"api/chat.mjs":{"maxDuration":90}},"outputDirectory":"public","buildCommand":"npm run build"}

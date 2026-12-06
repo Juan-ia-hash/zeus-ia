@@ -1,0 +1,25 @@
+# Publicacion por lista explicita. Los demas archivos quedan locales.
+*
+!.gitignore
+!.env.example
+!package.json
+!vercel.json
+!FASE_15_2_CONTROLLER.md
+!INICIAR_LOCAL.bat
+!api/
+!api/chat.mjs
+!backend/
+!backend/local.py
+!gateway/
+!gateway/server.py
+!public/
+!public/index.html
+!public/chat.css
+!public/chat.js
+!controller/
+!controller/ZEUS-Chat.ps1
+
+!backend/voice.py
+!backend/voice.js
+!backend/voice.css
+!README.md

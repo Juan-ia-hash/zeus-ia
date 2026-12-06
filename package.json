@@ -1,0 +1,1 @@
+{"name":"zeus-chat","private":true,"type":"module","scripts":{"build":"node --check api/chat.mjs && node --check public/chat.js"}}
