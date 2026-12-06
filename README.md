@@ -73,3 +73,9 @@ Al dirigir ngrok al Gateway Chat en 8802, Vercel recibió seis respuestas reales
 Se invocó el botón de arranque de WinForms y luego Form.Close, que ejecuta el evento de la X. Después quedaron libres los puertos 8801, 8802 y 4040, sin ngrok ni llama-server. Se midieron 1590 MiB de RAM libre y 5115 MiB de VRAM libre después del cierre. No se obtuvo una medición antes y durante comparable en ese ciclo.
 
 En Windows, ABRIR_ZEUS_CHAT.bat abre el controlador con doble clic. El dominio queda en private/remote.json con acceso remoto desactivado. La clave de prueba se guarda cifrada en private/trial.dpapi para la cuenta local de Windows. El Gateway requiere esa clave durante una sesión remota supervisada.
+
+## Fase 20 · Autorización por arranque
+
+INICIAR ZEUS ofrece una confirmación de prueba remota si hay dominio configurado. La opción «No» inicia solo en local y es la opción predeterminada. Sí pide la autorización de un operador adulto para esa sesión y abre el túnel con la clave de prueba. Esa confirmación no verifica la edad ni la identidad del operador. El dominio permanece en private/remote.json y las claves se protegen con DPAPI. Un valor enabled guardado ya no autoriza futuros arranques.
+
+La sonda de inicio consulta Vercel con la credencial de prueba y confirma que el Gateway puede obtener el estado autenticado del motor. No genera texto ni consume la cuota de generaciones. El indicador corresponde a la comprobación de arranque. No verifica una respuesta real nueva ni se actualiza de forma continua. Los visitantes sin credencial de prueba siguen bloqueados durante el arranque remoto, hasta la revisión de seguridad y autorización de un operador adulto.

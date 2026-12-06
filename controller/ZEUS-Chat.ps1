@@ -8,13 +8,13 @@ $python = Join-Path $engine '.venv-qlora\Scripts\python.exe'
 $controllerPath = $PSCommandPath
 $private = Join-Path $root 'private'
 $domain = $env:ZEUS_CHAT_NGROK_DOMAIN
+$env:ZEUS_CHAT_REMOTE_ENABLED = '0'
 $configPath = Join-Path $private 'remote.json'
 if (Test-Path -LiteralPath $configPath) {
     $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
     if ($config.enabled -isnot [bool] -or $config.domain -cnotmatch '^[a-z0-9-]+\.ngrok-free\.dev$') {
         throw 'Configuración remota inválida en private/remote.json.'
     }
-    if (!$env:ZEUS_CHAT_REMOTE_ENABLED) { $env:ZEUS_CHAT_REMOTE_ENABLED = [int]$config.enabled }
     $domain = $config.domain
 }
 $ports = @{ ZEUS=8801; Gateway=8802; ngrok=4040 }
@@ -307,9 +307,24 @@ function Invoke-Action([scriptblock]$action) {
 }
 $start.add_Click({ Invoke-Action {
     $status.Text = 'Iniciando…'
+    $env:ZEUS_CHAT_REMOTE_ENABLED = '0'
+    if ($domain) {
+        $choice = [Windows.Forms.MessageBox]::Show($form,
+            '¿Un operador adulto autoriza una prueba remota supervisada para este arranque? Sí abre el túnel restringido. No inicia solo en local.',
+            'Autorización de esta sesión', 'YesNoCancel', 'Question', 'Button2')
+        if ($choice -eq 'Cancel') { $status.Text = 'Arranque cancelado.'; return }
+        if ($choice -eq 'Yes') { $env:ZEUS_CHAT_REMOTE_ENABLED = '1' }
+    }
     Start-All
     Start-Process 'http://127.0.0.1:8801/'
     $status.Text = 'ZEUS listo. Acceso local.'
+    if (Get-Owned ngrok) {
+        $origin = 'https://zeus-ia-alpha.vercel.app'
+        try {
+            $probe = Invoke-RestMethod "$origin/api/chat" -Method Post -TimeoutSec 10 -ContentType 'application/json' -Body '{"probe":"status"}' -Headers @{Origin=$origin; 'X-Zeus-Trial'=$env:ZEUS_CHAT_TRIAL_KEY}
+            $status.Text = if ($probe.ready -eq $true) {'Vercel confirmó el motor. Acceso de prueba restringido.'} else {'Vercel no confirmó el motor.'}
+        } catch { $status.Text = 'Motor local listo. Vercel no confirmó el motor.' }
+    }
 } })
 $stop.add_Click({ Invoke-Action { Stop-All; $status.Text = 'Servicios propios detenidos.' } })
 $form.add_FormClosing({

@@ -24,6 +24,8 @@ export default async function handler(req, res) {
     return res.status(503).json({error:"No se pudo verificar la red de la solicitud."});
   }
   res.setHeader("X-Zeus-Network-Family", "IPv" + isIP(ip));
+  const probe = req.body?.probe === "status";
+  if (probe && (Object.keys(req.body).length !== 1 || !req.headers["x-zeus-trial"])) return res.status(403).end();
   const body = JSON.stringify(req.body ?? null);
   if (Buffer.byteLength(body) > 24000) return res.status(413).json({error:"El mensaje es demasiado largo."});
   const mac = (category, value) => createHmac("sha256", secret).update(category + ":" + value).digest("hex");
@@ -41,7 +43,7 @@ export default async function handler(req, res) {
   const abort = new AbortController();
   res.once("close", () => abort.abort());
   try {
-    const url = new URL("/zeus-chat/chat", gateway);
+    const url = new URL(probe ? "/zeus-chat/status" : "/zeus-chat/chat", gateway);
     if (url.protocol !== "https:" || url.username || url.password) return res.status(503).end();
     const upstream = await fetch(url, {
       method:"POST", body, redirect:"error",
@@ -55,6 +57,7 @@ export default async function handler(req, res) {
     if (upstream.status === 429) return res.status(429).json({error:"ZEUS está ocupado o alcanzó el límite de uso. Intenta más tarde."});
     if (!upstream.ok) return res.status(upstream.status >= 500 ? 503 : upstream.status)
       .json({error:upstream.status >= 500 ? "ZEUS está apagado o no responde." : "La solicitud no pudo procesarse."});
+    if (probe) return res.status(200).json({ready:true});
     res.status(200);
     res.setHeader("Content-Type", upstream.headers.get("Content-Type") ?? "application/json");
     await pipeline(Readable.fromWeb(upstream.body),res);

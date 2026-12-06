@@ -61,7 +61,7 @@ class Gateway(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        if self.path != "/zeus-chat/chat":
+        if self.path not in ("/zeus-chat/chat", "/zeus-chat/status"):
             self.error(404, "Ruta desconocida.")
             return
         presented = self.headers.get("Authorization", "").encode()
@@ -70,6 +70,18 @@ class Gateway(BaseHTTPRequestHandler):
             return
         if TRIAL and not compare_digest(self.headers.get("X-Zeus-Trial", "").encode(), TRIAL.encode()):
             self.error(403, "Acceso de prueba restringido.")
+            return
+        if self.path == "/zeus-chat/status":
+            if not TRIAL:
+                self.error(403, "Estado remoto restringido.")
+                return
+            request = Request("http://127.0.0.1:8801/v1/status", headers={"Authorization": "Bearer " + ENGINE})
+            try:
+                with urlopen(request, timeout=3) as response:
+                    ready = json.load(response).get("ready") is True
+            except (OSError, ValueError):
+                ready = False
+            self.error(200 if ready else 503, "Motor disponible." if ready else "Motor no disponible.")
             return
         try:
             size = int(self.headers.get("Content-Length", 0))
