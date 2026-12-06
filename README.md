@@ -65,3 +65,11 @@ La sonda de producción a zeus-ia-alpha.vercel.app devolvió HTTP 404 con X-Zeus
 El controlador genera un archivo de hash de motor exclusivo por ejecución y lo retira al detener los servicios. Conserva private/engine.keys para el lanzador anterior. Para preparar la alternancia, private/remote.json admite {"enabled":false,"domain":"TU-DOMINIO.ngrok-free.dev"}. Déjalo desactivado hasta autorizar una prueba supervisada. El controlador comprueba que el agente confirme el dominio y destino 8802 antes de completar el arranque.
 
 Para una prueba remota autorizada, configura ZEUS_CHAT_TRIAL_KEY como secreto temporal independiente de al menos 32 caracteres en la consola del controlador. La API de Vercel reenvía X-Zeus-Trial. El Gateway rechaza solicitudes sin ese valor antes de admitirlas. Envía el encabezado desde un cliente de prueba supervisado, usando el origen HTTPS ya configurado. La prueba no requiere añadir otra variable en Vercel. El navegador general no recibe la clave de prueba. No se confirmó una respuesta remota del modelo en esta fase.
+
+### Verificación de la conexión remota
+
+Al dirigir ngrok al Gateway Chat en 8802, Vercel recibió seis respuestas reales con SSE y cierre [DONE] en dos ciclos de prueba. Una solicitud sin clave recibió 403. La primera tanda produjo tres respuestas «7.». La segunda produjo «Claro, ¿en qué consiste tu pregunta o solicitud?», «Azul.» y «5». Una respuesta incumplió la instrucción y la cuarta solicitud de cada tanda recibió 429. Fueron turnos individuales.
+
+Se invocó el botón de arranque de WinForms y luego Form.Close, que ejecuta el evento de la X. Después quedaron libres los puertos 8801, 8802 y 4040, sin ngrok ni llama-server. Se midieron 1590 MiB de RAM libre y 5115 MiB de VRAM libre después del cierre. No se obtuvo una medición antes y durante comparable en ese ciclo.
+
+En Windows, ABRIR_ZEUS_CHAT.bat abre el controlador con doble clic. El dominio queda en private/remote.json con acceso remoto desactivado. La clave de prueba se guarda cifrada en private/trial.dpapi para la cuenta local de Windows. El Gateway requiere esa clave durante una sesión remota supervisada.

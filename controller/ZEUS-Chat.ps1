@@ -107,11 +107,11 @@ function Clear-Exited {
     }
 }
 
-function Get-GatewayKey {
+function Get-ProtectedKey([string]$name, [string]$provided) {
     New-Item -ItemType Directory -Force -Path $private | Out-Null
-    $path = Join-Path $private 'gateway.dpapi'
+    $path = Join-Path $private $name
     if (!(Test-Path -LiteralPath $path)) {
-        $value = $env:ZEUS_CHAT_GATEWAY_KEY
+        $value = $provided
         if (!$value) { $value = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)) }
         if ($value.Length -lt 32 -or $value -match '[^!-~]') { throw 'La clave Gateway debe tener al menos 32 caracteres ASCII visibles.' }
         $cipher = ConvertFrom-SecureString (ConvertTo-SecureString $value -AsPlainText -Force)
@@ -120,11 +120,12 @@ function Get-GatewayKey {
     }
     $value = ConvertFrom-SecureString (ConvertTo-SecureString (Get-Content -LiteralPath $path -Raw)) -AsPlainText
     if ($value.Length -lt 32 -or $value -match '[^!-~]') { throw 'Clave Gateway guardada inválida.' }
-    if ($env:ZEUS_CHAT_GATEWAY_KEY -and $env:ZEUS_CHAT_GATEWAY_KEY -cne $value) {
+    if ($provided -and $provided -cne $value) {
         throw 'La variable Gateway no coincide con la clave protegida de ZEUS Chat.'
     }
     return $value
 }
+function Get-GatewayKey { Get-ProtectedKey 'gateway.dpapi' $env:ZEUS_CHAT_GATEWAY_KEY }
 if ($CheckVercelLink -and !$SyncVercelProjectId) {
     throw 'Indica el Project ID con -SyncVercelProjectId.'
 }
@@ -229,9 +230,11 @@ function Start-All {
     if ($LASTEXITCODE -ne 0 -or @($free).Count -ne 1) { throw 'No se pudo verificar la VRAM de la GPU.' }
     $model = Get-ChildItem (Join-Path $engine 'models\phase9') -Recurse -File -Filter 'Qwen3-4B-Instruct-2507-Q4_K_M.gguf' | Select-Object -First 1
     if (!$model -or [int]$free -lt ($model.Length / 1MB + 650 + 2048 / 8)) { throw 'Modelo no disponible o VRAM insuficiente.' }
-    if ($env:ZEUS_CHAT_REMOTE_ENABLED -ceq '1' -and
-        ($env:ZEUS_CHAT_TRIAL_KEY.Length -lt 32 -or $env:ZEUS_CHAT_TRIAL_KEY -ceq (Get-GatewayKey))) {
-        throw 'Configura ZEUS_CHAT_TRIAL_KEY independiente de al menos 32 caracteres para la prueba remota.'
+    if ($env:ZEUS_CHAT_REMOTE_ENABLED -ceq '1') {
+        $env:ZEUS_CHAT_TRIAL_KEY = Get-ProtectedKey 'trial.dpapi' $env:ZEUS_CHAT_TRIAL_KEY
+        if ($env:ZEUS_CHAT_TRIAL_KEY -ceq (Get-GatewayKey)) {
+            throw 'La clave de prueba debe ser independiente.'
+        }
     }
     Initialize-LocalKeys
     try {
