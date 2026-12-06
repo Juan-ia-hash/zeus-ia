@@ -8,6 +8,15 @@ $python = Join-Path $engine '.venv-qlora\Scripts\python.exe'
 $controllerPath = $PSCommandPath
 $private = Join-Path $root 'private'
 $domain = $env:ZEUS_CHAT_NGROK_DOMAIN
+$configPath = Join-Path $private 'remote.json'
+if (Test-Path -LiteralPath $configPath) {
+    $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+    if ($config.enabled -isnot [bool] -or $config.domain -cnotmatch '^[a-z0-9-]+\.ngrok-free\.dev$') {
+        throw 'Configuración remota inválida en private/remote.json.'
+    }
+    if (!$env:ZEUS_CHAT_REMOTE_ENABLED) { $env:ZEUS_CHAT_REMOTE_ENABLED = [int]$config.enabled }
+    $domain = $config.domain
+}
 $ports = @{ ZEUS=8801; Gateway=8802; ngrok=4040 }
 $owned = @{}
 function Listening([int]$port) {
@@ -36,8 +45,8 @@ function Start-ServiceOwned([string]$name) {
     switch ($name) {
         ZEUS {
             $arguments = @('-u',(Join-Path $root 'backend\local.py'),'--engine',$engine)
-            $keys = Join-Path $private 'engine.keys'
-            if (Test-Path -LiteralPath $keys) { $arguments += @('--keys',$keys) }
+            $keys = $script:localKeyFile
+            if ($keys -and (Test-Path -LiteralPath $keys)) { $arguments += @('--keys',$keys) }
         }
         Gateway {
             if (!(Get-Owned 'ZEUS') -or !(Listening 8801)) { throw 'Inicia ZEUS desde este controlador primero.' }
@@ -153,9 +162,8 @@ if ($SyncVercelProjectId) {
     return
 }
 function Initialize-LocalKeys {
-    $keyFile = Join-Path $private 'engine.keys'
+    $keyFile = Join-Path $private ("engine-controller-" + [guid]::NewGuid().ToString("N") + ".keys")
     if (!$env:ZEUS_CHAT_ENGINE_KEY) {
-        if (Test-Path -LiteralPath $keyFile) { throw 'Define ZEUS_CHAT_ENGINE_KEY para el archivo engine.keys existente.' }
         $env:ZEUS_CHAT_ENGINE_KEY = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
     }
     $env:ZEUS_CHAT_GATEWAY_KEY = Get-GatewayKey
@@ -175,11 +183,19 @@ function Wait-Ready([string]$name) {
     do {
         if (!(Get-Owned $name)) { throw "$name termino durante el arranque. Revisa los registros en private." }
         if (Listening $ports[$name]) {
-            if ($name -ne 'ZEUS') { return }
+            if ($name -eq 'Gateway') { return }
+            if ($name -eq 'ngrok') {
+                try {
+                    $tunnels = (Invoke-RestMethod 'http://127.0.0.1:4040/api/tunnels' -TimeoutSec 2).tunnels
+                    if ($tunnels | Where-Object { $_.public_url -ceq "https://$domain" -and
+                        $_.config.addr -in 'http://127.0.0.1:8802','127.0.0.1:8802' }) { return }
+                } catch {}
+            } else {
             try {
                 $result = Invoke-RestMethod 'http://127.0.0.1:8801/v1/status' -TimeoutSec 2 -Headers @{Authorization="Bearer $env:ZEUS_CHAT_ENGINE_KEY"}
                 if ($result.ready) { return }
             } catch {}
+        }
         }
         [Windows.Forms.Application]::DoEvents()
         Start-Sleep -Milliseconds 180
@@ -213,6 +229,10 @@ function Start-All {
     if ($LASTEXITCODE -ne 0 -or @($free).Count -ne 1) { throw 'No se pudo verificar la VRAM de la GPU.' }
     $model = Get-ChildItem (Join-Path $engine 'models\phase9') -Recurse -File -Filter 'Qwen3-4B-Instruct-2507-Q4_K_M.gguf' | Select-Object -First 1
     if (!$model -or [int]$free -lt ($model.Length / 1MB + 650 + 2048 / 8)) { throw 'Modelo no disponible o VRAM insuficiente.' }
+    if ($env:ZEUS_CHAT_REMOTE_ENABLED -ceq '1' -and
+        ($env:ZEUS_CHAT_TRIAL_KEY.Length -lt 32 -or $env:ZEUS_CHAT_TRIAL_KEY -ceq (Get-GatewayKey))) {
+        throw 'Configura ZEUS_CHAT_TRIAL_KEY independiente de al menos 32 caracteres para la prueba remota.'
+    }
     Initialize-LocalKeys
     try {
         foreach ($service in 'ZEUS','Gateway') { Start-ServiceOwned $service; Wait-Ready $service }

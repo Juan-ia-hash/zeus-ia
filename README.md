@@ -57,3 +57,11 @@ Una vez autorizado el despliegue, abre el dominio canónico y envía un mensaje 
 
 - [Encabezados de Vercel](https://vercel.com/docs/headers/request-headers)
 - [Gestión de variables mediante Vercel CLI](https://vercel.com/docs/cli/env)
+
+## Fase 19 · Prueba remota restringida
+
+La sonda de producción a zeus-ia-alpha.vercel.app devolvió HTTP 404 con X-Zeus-Network-Family: IPv4. El proxy procesó la solicitud y el servidor aguas abajo devolvió 404. Esto no demuestra si el túnel estaba apagado o apuntaba a otro servicio. El proxy ahora distingue ese fallo del rechazo de la clave interna.
+
+El controlador genera un archivo de hash de motor exclusivo por ejecución y lo retira al detener los servicios. Conserva private/engine.keys para el lanzador anterior. Para preparar la alternancia, private/remote.json admite {"enabled":false,"domain":"TU-DOMINIO.ngrok-free.dev"}. Déjalo desactivado hasta autorizar una prueba supervisada. El controlador comprueba que el agente confirme el dominio y destino 8802 antes de completar el arranque.
+
+Para una prueba remota autorizada, configura ZEUS_CHAT_TRIAL_KEY como secreto temporal independiente de al menos 32 caracteres en la consola del controlador. La API de Vercel reenvía X-Zeus-Trial. El Gateway rechaza solicitudes sin ese valor antes de admitirlas. Envía el encabezado desde un cliente de prueba supervisado, usando el origen HTTPS ya configurado. La prueba no requiere añadir otra variable en Vercel. El navegador general no recibe la clave de prueba. No se confirmó una respuesta remota del modelo en esta fase.

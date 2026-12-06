@@ -16,6 +16,7 @@ from urllib.request import Request, urlopen
 BUSY = Lock()
 
 TOKEN = os.environ.get("ZEUS_CHAT_GATEWAY_KEY", "")
+TRIAL = os.environ.get("ZEUS_CHAT_TRIAL_KEY", "")
 ENGINE = os.environ.get("ZEUS_CHAT_ENGINE_KEY", "")
 
 
@@ -66,6 +67,9 @@ class Gateway(BaseHTTPRequestHandler):
         presented = self.headers.get("Authorization", "").encode()
         if not compare_digest(presented, ("Bearer " + TOKEN).encode()):
             self.error(401, "Acceso denegado.")
+            return
+        if TRIAL and not compare_digest(self.headers.get("X-Zeus-Trial", "").encode(), TRIAL.encode()):
+            self.error(403, "Acceso de prueba restringido.")
             return
         try:
             size = int(self.headers.get("Content-Length", 0))

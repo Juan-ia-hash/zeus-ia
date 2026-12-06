@@ -46,9 +46,12 @@ export default async function handler(req, res) {
     const upstream = await fetch(url, {
       method:"POST", body, redirect:"error",
       headers:{Authorization:"Bearer "+key, "Content-Type":"application/json", "ngrok-skip-browser-warning":"1",
-        "X-Zeus-Browser":id, "X-Zeus-Network":mac("network",ip)},
+        "X-Zeus-Trial":req.headers["x-zeus-trial"] ?? "", "X-Zeus-Browser":id, "X-Zeus-Network":mac("network",ip)},
       signal:AbortSignal.any([abort.signal,AbortSignal.timeout(75000)])
     });
+    if (upstream.status === 404) return res.status(503).json({error:"El túnel no apunta al Gateway de ZEUS Chat o está apagado."});
+    if (upstream.status === 401) return res.status(503).json({error:"El Gateway rechazó la conexión interna."});
+    if (upstream.status === 403) return res.status(403).json({error:"Acceso de prueba restringido."});
     if (upstream.status === 429) return res.status(429).json({error:"ZEUS está ocupado o alcanzó el límite de uso. Intenta más tarde."});
     if (!upstream.ok) return res.status(upstream.status >= 500 ? 503 : upstream.status)
       .json({error:upstream.status >= 500 ? "ZEUS está apagado o no responde." : "La solicitud no pudo procesarse."});
